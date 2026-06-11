@@ -53,10 +53,10 @@ class AkismetPlugin extends GenericPlugin {
 
 			// Enable Akismet anti-spam check of new registrations
 			Hook::add('registrationform::validate', array(&$this, 'checkAkismet'));
-                        // Once user is created, store what we sent to Akismet in their user_settings
+			// Once user is created, store what we sent to Akismet in their user_settings
 			Hook::add('User::add', array(&$this, 'storeAkismetData'));
-                        // Add a property to contain a user's Akismet info to the User schema
-                        Hook::add('Schema::get::user', array($this, 'addAkismetSetting'));
+			// Add a property to contain a user's Akismet info to the User schema
+			Hook::add('Schema::get::user', array($this, 'addAkismetSetting'));
 			// Add a link for a site admin to mark a user's account as 'missed' if the admin discovers that akismet failed to identify them initially
 			Hook::add('TemplateManager::fetch', array($this, 'templateFetchCallback'));
 			// Add a handler to process a missed spam user
@@ -90,11 +90,11 @@ class AkismetPlugin extends GenericPlugin {
 	function addAkismetSetting($hookname, $args) {
 		$schema = $args[0];
 		$schema->properties->{$this->getName()."::".$this->dataUserSetting} = (object) [
-                    'type' => 'string',
-                    'apiSummary' => false,
-                    'validation' => ['nullable']
-                ];
-                return false;
+			'type' => 'string',
+			'apiSummary' => false,
+			'validation' => ['nullable']
+		];
+		return false;
 	}
 
 	/**
@@ -265,17 +265,15 @@ class AkismetPlugin extends GenericPlugin {
 				// The original data can be found in the user session, per checkAkismet()
 				$session = $this->getRequest()->getSession();
 				$data = $session->get($this->getName()."::".$this->dataUserSetting);
-                                $form = $args[0];
-                                $username = $form->getData('userName');
-                                $userDAO = Repo::user()->dao;
-                                $settingName = $this->getName()."::".$this->dataUserSetting;
-                                $user = $userDAO->getByUsername($username);
-                                //Take the existing user record and store the data we sent Akismet when we checked their original registration
-                                //Store in the database in the user_settings table as setting_name akismetPlugin::submittedData
-                                $user->setData($settingName, $data);
-                                $userDAO->update($user);
-                                //clear the info from the session
-                                $session->forget($settingName);
+				$user = $args[0];
+				$userDAO = Repo::user()->dao;
+				$settingName = $this->getName()."::".$this->dataUserSetting;
+				//Take the existing user record and store the data we sent Akismet when we checked their original registration
+				//Store in the database in the user_settings table as setting_name akismetPlugin::submittedData
+				$user->setData($settingName, $data);
+				$userDAO->update($user);
+				//clear the info from the session
+				$session->forget($settingName);
 				break;
 			default:
 				return false;
