@@ -68,8 +68,8 @@ class AkismetPlugin extends GenericPlugin {
 	 * @see DAO::getAddtionalFieldNames
 	 */
 	function addAkismetSetting($hookname, $args) {
-		$fields = $args[1];
-		$fields = array_merge($fields, array($this->getName()."::".$this->dataUserSetting));
+		$fields =& $args[1];
+		$fields[] = $this->getName()."::".$this->dataUserSetting;
 		return false;
 	}
 
@@ -257,7 +257,7 @@ class AkismetPlugin extends GenericPlugin {
 					$username = $form->getData('username');
 					$userDao = DAORegistry::getDAO('UserDAO');
 					$settingName = $this->getName()."::".$this->dataUserSetting;
-					$session->unsetSessionVar($this->getName()."::".$settingName);
+					$session->unsetSessionVar($settingName);
 					// On shutdown, persist the Akismet setting to the new user account. (https://github.com/pkp/pkp-lib/issues/4601)
 					register_shutdown_function(function() use ($username, $userDao, $settingName, $data) {
 						$user = $userDao->getByUsername($username);
