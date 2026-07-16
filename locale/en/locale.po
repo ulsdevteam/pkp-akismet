@@ -49,3 +49,6 @@ msgstr "Report as spam to Akismet"
 
 msgid "plugins.generic.akismet.actions.confirmFlagAsSpam"
 msgstr "Do you want to report this user's registration to Akismet as spam?"
+
+msgid "plugins.generic.akismet.actions.spamReported"
+msgstr "User reported as spam to Akismet."

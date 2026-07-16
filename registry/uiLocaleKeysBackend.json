@@ -1,0 +1,6 @@
+[
+	"plugins.generic.akismet.actions.flagAsSpam",
+	"plugins.generic.akismet.actions.confirmFlagAsSpam",
+	"plugins.generic.akismet.actions.spamReported",
+	"plugins.generic.akismet.spamFailed"
+]
