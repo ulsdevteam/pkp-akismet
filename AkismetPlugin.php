@@ -212,12 +212,13 @@ class AkismetPlugin extends GenericPlugin {
 			// Store the first part of the locale
 			$iso639_1[] = LocaleConversion::getIso1FromLocale($locale);
 		}
+		$session = $this->getRequest()->getSession();
 		$data = array_merge(
 			$data,
 			array(
 				'blog' => $request->getBaseUrl(),
-				'user_ip' => $_SERVER['REMOTE_ADDR'],
-				'user_agent' => $_SERVER['HTTP_USER_AGENT'],
+				'user_ip' => $request->getRemoteAddr(),
+				'user_agent' => $request->getUserAgent(),
 				'referrer' => $_SERVER['HTTP_REFERER'],
 				'blog_lang' => implode(', ', array_unique($iso639_1)),
 				'blog_charset' => ''
