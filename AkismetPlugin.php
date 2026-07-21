@@ -21,7 +21,6 @@ use PKP\linkAction\request\AjaxModal;
 use PKP\core\JSONMessage;
 use PKP\db\DAORegistry;
 use PKP\linkAction\request\RemoteActionConfirmationModal;
-use PKP\session\SessionManager;
 use PKP\security\Validation;
 use PKP\core\PKPApplication;
 use PKP\i18n\LocaleConversion;
@@ -54,9 +53,13 @@ class AkismetPlugin extends GenericPlugin {
 
 			// Enable Akismet anti-spam check of new registrations
 			Hook::add('registrationform::validate', array(&$this, 'checkAkismet'));
-			Hook::add('registrationform::execute', array(&$this, 'storeAkismetData'));
-			Hook::add('userdao::getAdditionalFieldNames', array(&$this, 'addAkismetSetting'));
-			// Add a link to mark a missed spam user
+			// Once user is created, store what we sent to Akismet in their user_settings
+			Hook::add('User::add', array(&$this, 'storeAkismetData'));
+			// Register the Akismet data field in the user schema so EntityDAO persists it
+			Hook::add('Schema::get::user', array($this, 'addAkismetToSchema'));
+			// Add the Akismet data value to user API responses
+			Hook::add('UserSchema::getProperties::values', array($this, 'addAkismetSetting'));
+			// Add a link for a site admin to mark a user's account as 'missed' if the admin discovers that akismet failed to identify them initially
 			Hook::add('TemplateManager::fetch', array($this, 'templateFetchCallback'));
 			// Add a handler to process a missed spam user
 			Hook::add('LoadComponentHandler', array($this, 'callbackLoadHandler'));
@@ -83,13 +86,28 @@ class AkismetPlugin extends GenericPlugin {
 	}
 
 	/**
-	 * Add the Akismet data to the User DAO
-	 * @see DAO::getAddtionalFieldNames
-	 */
+	* Register the Akismet data field in the user schema so EntityDAO knows to persist it
+	* @see Schema::get::user
+	*/
+	function addAkismetToSchema($hookname, $args) {
+		$schema = $args[0];
+		$schema->properties->{$this->getName()."::".$this->dataUserSetting} = (object) [
+			'type' => 'string',
+			'apiSummary' => false,
+			'validation' => ['nullable']
+		];
+	return false;
+	}
+
+	/**
+	* Extend the user schema to include the Akismet data property
+	* @see Schema::get::user
+	*/
 	function addAkismetSetting($hookname, $args) {
-		$fields = $args[1];
-		$fields = array_merge($fields, array($this->getName()."::".$this->dataUserSetting));
-		return false;
+		$output =& $args[1];
+		$user = $args[2];
+		$output[$this->getName()."::".$this->dataUserSetting] = $this->getAkismetData($user->getId());
+	return false;
 	}
 
 	/**
@@ -158,7 +176,7 @@ class AkismetPlugin extends GenericPlugin {
 	 * @see Form::validate()
 	 */
 	function checkAkismet($hookName, $args) {
-		$request = Application::get()->getRequest();
+		$request = $this->getRequest();
 		$context = $request->getContext();
 		$locales = array();
 		if (!$context) {
@@ -194,15 +212,16 @@ class AkismetPlugin extends GenericPlugin {
 			// Store the first part of the locale
 			$iso639_1[] = LocaleConversion::getIso1FromLocale($locale);
 		}
+		$session = $this->getRequest()->getSession();
 		$data = array_merge(
 			$data,
 			array(
 				'blog' => $request->getBaseUrl(),
-				'user_ip' => $_SERVER['REMOTE_ADDR'],
-				'user_agent' => $_SERVER['HTTP_USER_AGENT'],
+				'user_ip' => $request->getRemoteAddr(),
+				'user_agent' => $request->getUserAgent(),
 				'referrer' => $_SERVER['HTTP_REFERER'],
 				'blog_lang' => implode(', ', array_unique($iso639_1)),
-				'blog_charset' => '',
+				'blog_charset' => ''
 			)
 		);
 		// if the form is already invalid, do not check Akismet
@@ -215,40 +234,50 @@ class AkismetPlugin extends GenericPlugin {
 		} else if ($hookName === 'registrationform::validate') {
 			// remember this successful check in the session
 			// we'll store it as a user setting on form execution
-			$sessionManager = SessionManager::getManager();
-			$session = $sessionManager->getUserSession();
-			$session->setSessionVar($this->getName()."::".$this->dataUserSetting, $data);
+			$session = $request->getSession();
+			$session->put($this->getName()."::".$this->dataUserSetting, $data);
 		}
 		// returning false allows processing to continue
 		return false;
 	}
 
-	/**
-	 * Get the data submitted to Akismet for a user
-	 * @param $userId int User ID
-	 * @return array
-	 */
+	/* Get the raw serialized Akismet data string for a user — used to check presence.
+	* @param $userId int User ID
+	* @return string|null
+	*/
 	function getAkismetData($userId) {
-		$userDAO = Repo::user()->dao;
-		$user = $userDAO->get($userId);
-		if (isset($user)) {
-			return $user->getData($this->getName()."::".$this->dataUserSetting);
-		}
-		return;
+	return \Illuminate\Support\Facades\DB::table('user_settings')
+		->where('user_id', $userId)
+		->where('setting_name', $this->getName()."::".$this->dataUserSetting)
+		->value('setting_value');
 	}
+
+
+	/**
+	* Get the unserialized Akismet data array for a user — used when sending to Akismet.
+	* @param $userId int User ID
+	* @return array|null
+	*/
+	function getAkismetDataArray($userId) {
+		$value = $this->getAkismetData($userId);
+		if (!$value) return null;
+		$result = @unserialize($value);
+		return $result ?: null;
+	}
+
+
 
 	/**
 	 * Get the data submitted to Akismet for a user
 	 * @param $userId int User ID
 	 */
 	function unsetAkismetData($userId) {
-		$userDAO = Repo::user()->dao;
-		$user = $userDAO->get($userId);
-		if (isset($user)) {
-			$user->setData($this->getName()."::".$this->dataUserSetting, '');
-			Repo::user()->dao->update($user);
-		}
+		\Illuminate\Support\Facades\DB::table('user_settings')
+		->where('user_id', $userId)
+		->where('setting_name', $this->getName()."::".$this->dataUserSetting)
+		->delete();
 	}
+
 
 	/**
 	 * Hook callback: store an Akismet submission which passed the spam check, in case we later want to report it as spam
@@ -256,38 +285,27 @@ class AkismetPlugin extends GenericPlugin {
 	 */
 	function storeAkismetData($hookName, $args) {
 		// Supported hooks must be enumerated here to identify the object being used
-		$user = NULL;
-		$data = NULL;
 		switch ($hookName) {
-			case 'registrationform::execute':
+			case 'User::add':
 				// The original data can be found in the user session, per checkAkismet()
-				$sessionManager = SessionManager::getManager();
-				$session = $sessionManager->getUserSession();
-				$data = $session->getSessionVar($this->getName()."::".$this->dataUserSetting);
-				if (!$user) {
-					$form = $args[0];
-					$username = $form->getData('username');
-					$userDAO = Repo::user()->dao;
-					$settingName = $this->getName()."::".$this->dataUserSetting;
-					$session->unsetSessionVar($this->getName()."::".$settingName);
-					// On shutdown, persist the Akismet setting to the new user account. (https://github.com/pkp/pkp-lib/issues/4601)
-					register_shutdown_function(function() use ($username, $userDao, $settingName, $data) {
-						$user = $userDAO->getByUsername($username);
-						$user->setData($settingName, $data);
-						$userDao->update($user);
-					});
+				$session = $this->getRequest()->getSession();
+				$data = $session->get($this->getName()."::".$this->dataUserSetting);
+				if (empty($data)) {
+				break;
 				}
+				$user = $args[0];
+				$userDAO = Repo::user()->dao;
+				$settingName = $this->getName()."::".$this->dataUserSetting;
+				//Take the existing user record and store the data we sent Akismet when we checked their original registration
+				//Store in the database in the user_settings table as setting_name akismetPlugin::submittedData
+				$user->setData($settingName, $data);
+				$userDAO->update($user);
+				//clear the info from the session
+				$session->forget($settingName);
 				break;
 			default:
 				return false;
 		}
-		// if we have a user and data to store, modify the user
-		if (isset($user) && isset($data)) {
-			$user->setData($this->getName()."::".$this->dataUserSetting, $data);
-			$session->unsetSessionVar($this->getName()."::".$this->dataUserSetting);
-		}
-		// returning false allows processing to continue
-		return false;
 	}
 
 	/**
@@ -296,7 +314,7 @@ class AkismetPlugin extends GenericPlugin {
 	 * @return bool
 	 */
 	function reportMissedSpamUser($userid) {
-		$data = $this->getAkismetData($userid);
+		$data = $this->getAkismetDataArray($userid);
 		if (isset($data)) {
 			return $this->_sendPayload($data, true);
 		}
@@ -349,10 +367,14 @@ class AkismetPlugin extends GenericPlugin {
 	 * @see TemplateManager::display()
 	 */
 	function handleTemplateDisplay($hookName, $args) {
+		$request = $this->getRequest();
 		$templateMgr = $args[0];
 		$template = $args[1];
 		if ($template === 'frontend/pages/userRegister.tpl' && $this->getSetting(PKPApplication::CONTEXT_SITE, 'akismetPrivacyNotice')) {
 			$templateMgr->registerFilter('output', array($this, 'registrationFilter'));
+		}
+		if ($template === 'management/access.tpl') {
+			$templateMgr->addJavaScript('akismetUserAccessManager', $request->getBaseUrl() . '/' . $this->getPluginPath() . '/js/userAccessManager.js',['priority' => TemplateManager::STYLE_SEQUENCE_LAST, 'contexts' => 'backend']);
 		}
 		return false;
 	}
@@ -378,11 +400,13 @@ class AkismetPlugin extends GenericPlugin {
 
 	/**
 	 * @see PKPComponentRouter::route()
+	 * When the user clicks to confirm making a report to Akismet, use our custom handler for the action
 	 */
 	public function callbackLoadHandler($hookName, $args) {
 		if ($args[0] === "grid.settings.user.UserGridHandler" && $args[1] === "markAsSpam") {
 			$args[0] = "plugins.generic.akismet.AkismetHandler";
-			import($args[0]);
+			$componentInstance = &$args[2];
+			$componentInstance = new AkismetHandler();
 			return true;
 		}
 		return false;

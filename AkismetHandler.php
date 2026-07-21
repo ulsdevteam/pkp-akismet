@@ -15,19 +15,11 @@ use APP\handler\Handler;
 use PKP\core\JSONMessage;
 use PKP\security\Validation;
 use PKP\plugins\PluginRegistry;
+use APP\notification\NotificationManager;
+use PKP\notification\Notification;
+use PKP\db\DAO;
 
 class AkismetHandler extends Handler {
-
-	/**
-	 * @copydoc GridHandler::initialize()
-	 */
-	function initialize($request, $args = null) {
-		parent::initialize($request, $args);
-		// Load grid locale for 'grid.user.cannotAdminister' error.
-		AppLocale::requireComponents(
-			LOCALE_COMPONENT_PKP_GRID
-		);
-	}
 
 	/**
 	 * Handle markAsSpam action
@@ -46,10 +38,7 @@ class AkismetHandler extends Handler {
 			// Successful submission deletes the local data
 			$plugin->unsetAkismetData($args['userid']);
 			// Notify the user
-			$notificationManager = new NotificationManager();
-			$notificationManager->createTrivialNotification($user->getId(), NOTIFICATION_TYPE_SUCCESS, array('contents' => __('plugins.generic.akismet.spamDetected')));
-			// Refresh the grid row data.
-			return DAO::getDataChangedEvent($args['userid']);
+			return new JSONMessage(true);
 		} else {
 			return new JSONMessage(false, __('plugins.generic.akismet.spamFailed'));
 		}
